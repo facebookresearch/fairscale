@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - cleaned up some old issues and fixed a few bug in FSDP
 - removing SSD offload to simplify the FSDP code
+- Fixed ShardedDataParallel clearing unbucketed gradients on their owning rank when using a subgroup.
 
 ## [0.4.8]/[0.4.9]/[0.4.10]
 
