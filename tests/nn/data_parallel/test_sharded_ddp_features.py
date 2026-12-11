@@ -550,6 +550,44 @@ def test_gpt2(world_size, reduce_buffer):
         )
 
 
+def run_unbucketed_subgroup_step(rank, world_size, tempfile_name):
+    dist.init_process_group("gloo", init_method="file://" + tempfile_name, rank=rank, world_size=world_size)
+    try:
+        groups = [dist.new_group(ranks) for ranks in ([0, 1], [2, 3])]
+        group = groups[rank // 2]
+        model = Linear(1, 1)
+        with torch.no_grad():
+            model.weight.zero_()
+            model.bias.zero_()
+        optimizer = OSS(model.parameters(), optim=torch.optim.SGD, group=group, lr=1.0)
+        sharded_model = ShardedDataParallel(model, optimizer, process_group=group, reduce_buffer_size=0)
+
+        sharded_model(torch.tensor([[rank + 1.0]])).sum().backward()
+        optimizer.step()
+
+        # The weight and bias are owned by different ranks within each group.
+        mean_input = 1.5 if rank < 2 else 3.5
+        if dist.get_rank(group) == 0:
+            assert model.weight.grad is not None
+            assert model.weight.grad.item() == mean_input
+            assert model.bias.grad is None
+        else:
+            assert model.weight.grad is None
+            assert model.bias.grad is not None
+            assert model.bias.grad.item() == 1.0
+        assert model.weight.item() == -mean_input
+        assert model.bias.item() == -1.0
+    finally:
+        dist.destroy_process_group()
+
+
+@pytest.mark.skipif(not dist.is_gloo_available(), reason="Gloo required")
+def test_unbucketed_subgroup_step():
+    world_size = 4
+    with temp_files_ctx(num=1) as temp_files:
+        mp.spawn(run_unbucketed_subgroup_step, args=(world_size, temp_files[0]), nprocs=world_size)
+
+
 def run_test_multiple_groups(rank, world_size, tempfile_name, backend, reduce_buffer_size):
     # Only work with the even ranks, to check that the global_rank indexing is properly used
     dist.init_process_group(init_method="file://" + tempfile_name, backend=backend, rank=rank, world_size=world_size)

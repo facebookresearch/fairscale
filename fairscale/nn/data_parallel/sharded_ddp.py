@@ -409,6 +409,8 @@ class ShardedDataParallel(nn.Module):
 
         if not self._use_buckets or not self._should_bucket_grad[index]:
             # Direct reduction
+            global_dst_rank = self._local_to_global_rank[dst_rank]
+
             @torch.no_grad()
             def reduce(*_: Any) -> None:
                 # Skip gradient reduction, do not alter status flags
@@ -428,7 +430,7 @@ class ShardedDataParallel(nn.Module):
 
                     # Future work includes clearing up the buffer if possible
                     def cleanup() -> None:
-                        if dst_rank != self._global_rank:
+                        if global_dst_rank != self._global_rank:
                             param.grad = None
                         else:
                             assert param.grad is not None
@@ -439,7 +441,7 @@ class ShardedDataParallel(nn.Module):
                         Workhandle(
                             handle=dist.reduce(
                                 tensor=param.grad.data,
-                                dst=self._local_to_global_rank[dst_rank],
+                                dst=global_dst_rank,
                                 group=self._process_group,
                                 async_op=True,
                             ),
