@@ -321,6 +321,34 @@ def test_list_input():
     assert count == 3, f"Incorrect count {count}"
 
 
+@skip_if_no_cuda
+@pytest.mark.skipif(not hasattr(torch, "autocast"), reason="requires configurable CUDA autocast")
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+def test_checkpoint_autocast_dtype(dtype):
+    if dtype == torch.bfloat16 and not (hasattr(torch.cuda, "is_bf16_supported") and torch.cuda.is_bf16_supported()):
+        pytest.skip("CUDA bfloat16 required")
+
+    linear = nn.Linear(8, 8, bias=False).cuda()
+    # A cast to float16 would overflow the input used to compute the weight gradient.
+    x = torch.full((8, 8), 1e5 if dtype == torch.bfloat16 else 1.0, device="cuda", requires_grad=True)
+    with torch.autocast("cuda", dtype=dtype):
+        reference = linear(x)
+    reference.float().sum().backward()
+    expected_grad = linear.weight.grad.clone()
+    linear.zero_grad()
+
+    dtypes = []
+    linear.register_forward_hook(lambda module, inputs, output: dtypes.append(output.dtype))
+    model = checkpoint_wrapper(nn.Sequential(linear))
+    with torch.autocast("cuda", dtype=dtype):
+        output = model(x.detach().requires_grad_())
+    output.float().sum().backward()
+
+    assert dtypes == [dtype, dtype]
+    assert torch.isfinite(expected_grad).all()
+    assert torch.equal(linear.weight.grad, expected_grad)
+
+
 def test_checkpoint_disabling():
     """Test to check new disable_checkpoint() API added to checkpoint_wrapper."""
 
