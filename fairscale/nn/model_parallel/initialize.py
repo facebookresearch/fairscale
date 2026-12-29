@@ -69,22 +69,18 @@ def initialize_model_parallel(
     with a total of 16 GPUs, rank 0 to 7 belong to the first box and
     ranks 8 to 15 belong to the second box.
 
-    process groups initialized in the order of MP, CP, PP, DP.
-
-    Let's say we have a total of 16 GPUs denoted by g0 ... g15 and we
-    use 2 GPUs to parallelize the model tensor, 2 GPUs to parallelize context(seq len), and 2 GPUs to parallelize
-    the model pipeline. The present function will
-    create 8 tensor model-parallel groups, 8 context-parallel group, 8 pipeline model-parallel groups
-    and 8 data-parallel groups as:
-    when alternate_pp_config = False,
-        8 data_parallel groups:
-            [g0, g4], [g1, g5], [g2, g6], [g3, g7], [g8, g12], [g9, g13], [g10, g14], [g11, g15]
+    For 16 GPUs (g0 ... g15) with model_parallel_size_=2, pipeline_length=2
+    and context_parallel_size=2, the data parallel size is also 2. Ranks are
+    laid out as [data, pipeline, context, tensor], with tensor varying fastest.
+    Varying one coordinate at a time gives the following groups:
+        8 data-parallel groups:
+            [g0, g8], [g1, g9], [g2, g10], [g3, g11], [g4, g12], [g5, g13], [g6, g14], [g7, g15]
         8 tensor model-parallel groups:
             [g0, g1], [g2, g3], [g4, g5], [g6, g7], [g8, g9], [g10, g11], [g12, g13], [g14, g15]
         8 context-parallel groups:
             [g0, g2], [g1, g3], [g4, g6], [g5, g7], [g8, g10], [g9, g11], [g12, g14], [g13, g15]
         8 pipeline model-parallel groups:
-            [g0, g8], [g1, g9], [g2, g10], [g3, g11], [g4, g12], [g5, g13], [g6, g16], [g7, g15]
+            [g0, g4], [g1, g5], [g2, g6], [g3, g7], [g8, g12], [g9, g13], [g10, g14], [g11, g15]
     """
     # Get world size and rank. Ensure some consistencies.
     assert torch.distributed.is_initialized()
