@@ -233,9 +233,12 @@ def is_autocast_enabled() -> bool:
 
 
 @contextmanager
-def autocast(enabled: bool) -> Generator:
+def autocast(enabled: bool, dtype: Optional[torch.dtype] = None) -> Generator:
     """Similar to torch.cuda.amp.autocast, but compatible with torch 1.5.1"""
-    if enabled:
+    if enabled and dtype is not None:
+        with torch.autocast("cuda", dtype=dtype):
+            yield
+    elif enabled:
         with torch.cuda.amp.autocast(enabled):
             yield
     else:
@@ -266,6 +269,12 @@ class CheckpointFunction(torch.autograd.Function):
         ctx.kwarg_keys = kwarg_keys
         ctx.fwd_rng_state = get_rng_state()
         ctx.had_autocast_in_fwd = is_autocast_enabled()
+        ctx.autocast_dtype = None
+        if ctx.had_autocast_in_fwd:
+            if hasattr(torch, "get_autocast_dtype"):
+                ctx.autocast_dtype = torch.get_autocast_dtype("cuda")
+            elif hasattr(torch, "get_autocast_gpu_dtype"):
+                ctx.autocast_dtype = torch.get_autocast_gpu_dtype()
 
         tensor_inputs, packed_non_tensor_inputs = split_non_tensors(args)
         if parent_ctx_dict["offload"]:
@@ -327,7 +336,7 @@ class CheckpointFunction(torch.autograd.Function):
         # Set the states to what it used to be before the forward pass.
         set_rng_state(ctx.fwd_rng_state)
 
-        with torch.enable_grad(), enable_recomputing(), autocast(ctx.had_autocast_in_fwd):
+        with torch.enable_grad(), enable_recomputing(), autocast(ctx.had_autocast_in_fwd, ctx.autocast_dtype):
             unpacked_args, unpacked_kwargs = unpack_kwargs(ctx.kwarg_keys, inputs)
             outputs = ctx.run_function(*unpacked_args, **unpacked_kwargs)
             tensor_outputs, _ = split_non_tensors(outputs)
